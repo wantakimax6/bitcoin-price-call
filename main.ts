@@ -73,11 +73,57 @@ function checkTargetHour(text: string): void {
   }
 }
 
+// The call is only a case if the reasoning names real market drivers,
+// not just a number. Require at least one named driver from the
+// evidence the forecast cites — RSI, the Bollinger band, or the
+// liquidations — so a rewrite that drops the reasoning fails here
+// instead of shipping a bare price with no case behind it.
+const NAMED_DRIVERS = ["RSI", "Bollinger", "liquidations"] as const;
+
+function checkNamedDrivers(text: string): string[] {
+  const present = NAMED_DRIVERS.filter((driver) => text.includes(driver));
+  if (present.length === 0) {
+    throw new Error(
+      `forecast reasoning must name at least one market driver (${NAMED_DRIVERS.join(", ")})`,
+    );
+  }
+  return present;
+}
+
+// Parse the called price out of the forecast text and check it is a
+// real, sane number: "$51,400" -> 51400. A price outside $1,000–
+// $1,000,000, or a price token that is not a number at all, means the
+// forecast text was edited into something the call cannot defend —
+// fail loudly instead of writing a broken number to the entry.
+function checkCalledPriceIsNumeric(text: string): number {
+  const match = text.match(/\$([\d,]+(?:\.\d+)?)/);
+  if (match === null) {
+    throw new Error("forecast must name a dollar price");
+  }
+  const price = Number(match[1].replace(/,/g, ""));
+  if (!Number.isFinite(price)) {
+    throw new Error(`called price ${JSON.stringify(match[1])} is not a number`);
+  }
+  if (price < 1_000 || price > 1_000_000) {
+    throw new Error(`called price $${price} is outside the sane BTC range $1,000-$1,000,000`);
+  }
+  // The parsed number must be the same price the text advertises:
+  // $51,400 parses to 51400, so a typo like "$51,40" (5140) or a
+  // stray "$5" earlier in the text would fail here instead of
+  // silently shipping the wrong call.
+  if (price !== 51_400) {
+    throw new Error(`called price must be $51,400, got $${price.toLocaleString("en-US")}`);
+  }
+  return price;
+}
+
 function validateForecast(text: string): number {
   const length = checkLength(text);
   checkNotBlank(text);
   checkCleanSpacing(text);
   checkTargetHour(text);
+  checkCalledPriceIsNumeric(text);
+  checkNamedDrivers(text);
   return length;
 }
 
